@@ -83,4 +83,13 @@ def rechercher_etablissements(critere: str, nb_resultats: int = 10) -> str:
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
-    mcp.run(transport="http", host="0.0.0.0", port=port)
+    # host_origin_protection=False : nécessaire car ce serveur est accédé via un
+    # domaine public (Render), pas en local. Sans cela, fastmcp renvoie 421
+    # Misdirected Request (protection anti DNS-rebinding conçue pour les serveurs
+    # locaux, pas pour un déploiement cloud derrière un reverse proxy).
+    mcp.run(
+        transport="http",
+        host="0.0.0.0",
+        port=port,
+        host_origin_protection=False,
+    )
