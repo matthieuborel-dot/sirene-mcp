@@ -117,7 +117,7 @@ CHAMPS_EXPORT = ",".join([
 @mcp.tool()
 def exporter_etablissements(
     codes_naf: list[str],
-    departements: list[str],
+    departements: list[str] | None = None,
     tranches_effectif: list[str] | None = None,
     curseur: str = "*",
     nb_resultats: int = 1000,
@@ -127,10 +127,13 @@ def exporter_etablissements(
     (pour construire de grandes listes de prospection, ex: 1000-2000 entreprises).
 
     - codes_naf : liste de codes NAF exacts, ex: ["25.62B", "28.11Z", "30.30Z"]
-    - departements : liste de numéros de département (2 chiffres), ex: ["13", "83", "84"]
-    - tranches_effectif : liste de codes tranche Sirene à inclure. Codes utiles pour
-      "plus de 100 salariés" : ["41","42","51","52","53"] (41=100-199, 42=200-249,
-      51=250-499, 52=500-999, 53=1000+). Si non fourni, pas de filtre sur l'effectif.
+    - departements : liste de numéros de département (2 chiffres), ex: ["13", "83", "84"].
+      Laisser vide ou omettre pour une recherche sur toute la France (recommandé pour le
+      national : inclure tous les départements ferait dépasser la taille max de requête).
+    - tranches_effectif : liste de codes tranche Sirene à inclure. Grille officielle INSEE :
+      21=50-99, 22=100-199, 31=200-249, 32=250-499, 41=500-999, 42=1000-1999,
+      51=2000-4999, 52=5000-9999, 53=10000+. Pour "plus de 100 salariés", utiliser
+      ["22","31","32","41","42","51","52","53"]. Si non fourni, pas de filtre sur l'effectif.
     - curseur : "*" pour le premier appel. Pour la page suivante, reprendre la valeur
       "curseurSuivant" retournée par l'appel précédent.
     - nb_resultats : nombre de résultats par page (max recommandé 1000).
