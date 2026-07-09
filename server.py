@@ -81,6 +81,111 @@ def rechercher_etablissements(critere: str, nb_resultats: int = 10) -> str:
     return r.text
 
 
+def _construire_requete(codes_naf, departements, tranches_effectif, actives_uniquement=True):
+    """Construit la requête Sirene q= à partir de listes de critères."""
+    clauses_periode = []
+    if codes_naf:
+        naf_clause = " OR ".join(f'activitePrincipaleEtablissement:{c}' for c in codes_naf)
+        clauses_periode.append(f"({naf_clause})")
+    if actives_uniquement:
+        clauses_periode.append("etatAdministratifEtablissement:A")
+
+    partie_periode = f"periode({' AND '.join(clauses_periode)})" if clauses_periode else ""
+
+    autres_clauses = []
+    if departements:
+        dep_clause = " OR ".join(f'codePostalEtablissement:{d}*' for d in departements)
+        autres_clauses.append(f"({dep_clause})")
+    if tranches_effectif:
+        tr_clause = " OR ".join(f'trancheEffectifsEtablissement:{t}' for t in tranches_effectif)
+        autres_clauses.append(f"({tr_clause})")
+
+    toutes_clauses = [c for c in [partie_periode] + autres_clauses if c]
+    return " AND ".join(toutes_clauses)
+
+
+# Champs allégés retournés pour l'export en masse (au lieu du JSON complet INSEE,
+# qui inclut tout l'historique des périodes et sature le contexte de conversation).
+CHAMPS_EXPORT = ",".join([
+    "siren", "siret", "denominationUniteLegale", "trancheEffectifsUniteLegale",
+    "categorieEntreprise", "activitePrincipaleUniteLegale", "etatAdministratifUniteLegale",
+    "numeroVoieEtablissement", "typeVoieEtablissement", "libelleVoieEtablissement",
+    "codePostalEtablissement", "libelleCommuneEtablissement", "etablissementSiege",
+])
+
+
+@mcp.tool()
+def exporter_etablissements(
+    codes_naf: list[str],
+    departements: list[str],
+    tranches_effectif: list[str] | None = None,
+    curseur: str = "*",
+    nb_resultats: int = 1000,
+) -> str:
+    """
+    Export en masse d'établissements, avec champs allégés et pagination par curseur
+    (pour construire de grandes listes de prospection, ex: 1000-2000 entreprises).
+
+    - codes_naf : liste de codes NAF exacts, ex: ["25.62B", "28.11Z", "30.30Z"]
+    - departements : liste de numéros de département (2 chiffres), ex: ["13", "83", "84"]
+    - tranches_effectif : liste de codes tranche Sirene à inclure. Codes utiles pour
+      "plus de 100 salariés" : ["41","42","51","52","53"] (41=100-199, 42=200-249,
+      51=250-499, 52=500-999, 53=1000+). Si non fourni, pas de filtre sur l'effectif.
+    - curseur : "*" pour le premier appel. Pour la page suivante, reprendre la valeur
+      "curseurSuivant" retournée par l'appel précédent.
+    - nb_resultats : nombre de résultats par page (max recommandé 1000).
+
+    Retourne un JSON avec : total (nombre total de résultats pour la requête),
+    curseurSuivant (à réutiliser pour paginer), et etablissements (liste allégée).
+    """
+    q = _construire_requete(codes_naf, departements, tranches_effectif)
+    params = {
+        "q": q,
+        "nombre": nb_resultats,
+        "curseur": curseur,
+        "champs": CHAMPS_EXPORT,
+    }
+    with httpx.Client() as client:
+        r = client.get(f"{BASE_URL}/siret", headers=_headers(), params=params, timeout=30)
+    if r.status_code == 404:
+        return '{"total": 0, "curseurSuivant": null, "etablissements": []}'
+    if r.status_code != 200:
+        return f"Erreur INSEE ({r.status_code}): {r.text[:500]} | requete: {q}"
+
+    data = r.json()
+    header = data.get("header", {})
+    etabs = data.get("etablissements", [])
+
+    resultats_allegees = []
+    for e in etabs:
+        ul = e.get("uniteLegale", {}) or {}
+        adr = e.get("adresseEtablissement", {}) or {}
+        resultats_allegees.append({
+            "siren": e.get("siren"),
+            "siret": e.get("siret"),
+            "denomination": ul.get("denominationUniteLegale"),
+            "naf": ul.get("activitePrincipaleUniteLegale"),
+            "tranche_effectif": ul.get("trancheEffectifsUniteLegale"),
+            "categorie_entreprise": ul.get("categorieEntreprise"),
+            "adresse": " ".join(filter(None, [
+                adr.get("numeroVoieEtablissement"),
+                adr.get("typeVoieEtablissement"),
+                adr.get("libelleVoieEtablissement"),
+            ])),
+            "code_postal": adr.get("codePostalEtablissement"),
+            "commune": adr.get("libelleCommuneEtablissement"),
+            "siege": e.get("etablissementSiege"),
+        })
+
+    import json
+    return json.dumps({
+        "total": header.get("total", 0),
+        "curseurSuivant": header.get("curseurSuivant"),
+        "nombre_retourne": len(resultats_allegees),
+        "etablissements": resultats_allegees,
+    }, ensure_ascii=False)
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     # host_origin_protection=False : nécessaire car ce serveur est accédé via un
